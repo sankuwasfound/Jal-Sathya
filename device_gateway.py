@@ -102,24 +102,30 @@ class DeviceGateway:
             return {"status": "accepted", "meter_id": m["meter_id"], "seq": int(m["seq"])}
 
     def make_attack(self, kind: str) -> dict[str, Any]:
-        """Generate a demo tamper/replay/forge packet and pass it through the same gate."""
+        """Generate a demo tamper/replay/forge packet and pass it through the same gate.
+
+        Hold the gateway lock while reading the last accepted packet and submitting
+        the test packet. This prevents the live simulator from advancing the
+        anti-replay sequence between fixture creation and validation.
+        """
         if kind not in {"tamper", "replay", "forge"}:
             raise ValueError("Attack type must be tamper, replay, or forge")
-        rows = []
-        if VALID.exists():
-            with VALID.open(newline="", encoding="utf-8") as f:
-                rows = list(csv.DictReader(f))
-        if not rows:
-            raise RuntimeError("No accepted LIVE-01 packet yet. Start simulation or connect the ESP32 first.")
-        last = rows[-1]
-        packet = {k: last[k] for k in ("meter_id", "seq", "ts", "flow_lpm", "total_l", "sig")}
-        if kind == "tamper":
-            packet["total_l"] = f"{float(packet['total_l']) + 50:.2f}"
-            packet["seq"] = str(int(packet["seq"]) + 1)
-        elif kind == "forge":
-            packet.update(meter_id="LIVE-99", sig="0" * 64)
-        # replay deliberately reuses the exact previous signed packet and sequence
-        return self.process(packet)
+        with self.lock:
+            rows = []
+            if VALID.exists():
+                with VALID.open(newline="", encoding="utf-8") as f:
+                    rows = list(csv.DictReader(f))
+            if not rows:
+                raise RuntimeError("No accepted LIVE-01 packet yet. Start simulation or connect the ESP32 first.")
+            last = rows[-1]
+            packet = {k: last[k] for k in ("meter_id", "seq", "ts", "flow_lpm", "total_l", "sig")}
+            if kind == "tamper":
+                packet["total_l"] = f"{float(packet['total_l']) + 50:.2f}"
+                packet["seq"] = str(int(packet["seq"]) + 1)
+            elif kind == "forge":
+                packet.update(meter_id="LIVE-99", sig="0" * 64)
+            # Replay deliberately reuses the exact previous signed packet and sequence.
+            return self.process(packet)
 
     def reset_logs(self) -> None:
         """Clear the demo's CSV session logs while retaining the anti-replay sequence guard."""

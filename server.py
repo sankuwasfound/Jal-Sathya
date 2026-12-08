@@ -12,6 +12,8 @@ import json
 import os
 import threading
 import time
+import math
+from collections import deque
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -44,12 +46,15 @@ ASSETS = ROOT / "assets"
 PULSES_PER_LITRE = 450.0
 LIVE_GATEWAY_POSITION = [CENTER[0] - 0.0025, CENTER[1] + 0.0015]
 SIMULATION_STOP = threading.Event()
-SIMULATION_THREAD: Optional[threading.Thread] = None
+SIMULATION_THREADS: list[threading.Thread] = []
+DEMO_SAMPLE_LOCK = threading.RLock()
+DEMO_SAMPLES: dict[str, deque] = {}
+DEMO_NETWORK_THREAD: Optional[threading.Thread] = None
 
 app = FastAPI(
     title="JalSatya Karnataka Water Intelligence API",
-    version="14.0.0",
-    description="Conventional FastAPI backend serving the JalSatya JavaScript portal and ESP32 receiver.",
+    version="18.0.0",
+    description="JalSatya V18: customer-scoped water analytics, LeakDB models and verified ESP32 telemetry.",
 )
 app.mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets")
 app.mount("/static", StaticFiles(directory=str(FRONTEND)), name="static")
@@ -212,6 +217,186 @@ def _serialize_alerts(data: dict, detected: dict) -> list[dict]:
     return out
 
 
+
+
+def _seed_demo_samples() -> None:
+    """Seed a short, visibly changing local simulation history for all 50 demo meters."""
+    now = pd.Timestamp.now()
+    with DEMO_SAMPLE_LOCK:
+        DEMO_SAMPLES.clear()
+        for index in range(N_METERS):
+            meter = meter_name(index)
+            history = deque(maxlen=240)
+            baseline = 0.65 + (index % 9) * 0.19
+            cumulative = 18.0 + index * 3.1
+            for step in range(47, -1, -1):
+                stamp = now - pd.Timedelta(seconds=step * 3)
+                phase = (index * 0.61) + (48 - step) * 0.19
+                flow = max(0.12, baseline + 0.16 * math.sin(phase) + 0.05 * math.cos(phase * 0.43))
+                if index in (6, 22, 37) and (48 - step) % 19 in (0, 1, 2):
+                    flow *= 1.55
+                cumulative += flow * 3.0 / 60.0
+                history.append({
+                    "timestamp": stamp.isoformat(),
+                    "flow_lpm": round(flow, 3),
+                    "volume_l": round(cumulative, 3),
+                    "seq": 1000 + (48 - step),
+                })
+            DEMO_SAMPLES[meter] = history
+
+
+def _synthetic_network_simulator(stop_event: threading.Event) -> None:
+    """Update each synthetic demo meter every three seconds; separate from signed LIVE-01 packets."""
+    tick = 0
+    while not stop_event.wait(3.0):
+        now = pd.Timestamp.now()
+        with DEMO_SAMPLE_LOCK:
+            for index in range(N_METERS):
+                meter = meter_name(index)
+                history = DEMO_SAMPLES.setdefault(meter, deque(maxlen=240))
+                previous = history[-1] if history else {
+                    "volume_l": 0.0, "seq": 0, "flow_lpm": 1.0,
+                }
+                baseline = 0.65 + (index % 9) * 0.19
+                phase = (index * 0.61) + tick * 0.19
+                flow = baseline + 0.16 * math.sin(phase) + 0.05 * math.cos(phase * 0.43)
+                # Small, bounded variation ensures the display moves without pretending to be field data.
+                flow += 0.025 * math.sin(tick * 0.73 + index)
+                flow = max(0.08, flow)
+                if index in (6, 22, 37) and tick % 45 in (0, 1, 2):
+                    flow *= 1.55
+                volume = float(previous.get("volume_l", 0.0)) + flow * 3.0 / 60.0
+                history.append({
+                    "timestamp": now.isoformat(),
+                    "flow_lpm": round(flow, 3),
+                    "volume_l": round(volume, 3),
+                    "seq": int(previous.get("seq", 0)) + 1,
+                })
+        tick += 1
+
+
+def _latest_demo_sample(meter_id: str) -> dict | None:
+    with DEMO_SAMPLE_LOCK:
+        history = DEMO_SAMPLES.get(str(meter_id))
+        return dict(history[-1]) if history else None
+
+
+def _demo_history(meter_id: str, points: int = 48) -> list[dict]:
+    with DEMO_SAMPLE_LOCK:
+        history = DEMO_SAMPLES.get(str(meter_id))
+        return [dict(row) for row in list(history)[-max(1, points):]] if history else []
+
+
+def _overlay_demo_samples(rows: list[dict], details: dict[str, dict]) -> None:
+    """Overlay the latest simulator sample on the 50 synthetic meter rows."""
+    if os.getenv("JALSATYA_SIMULATE", "0").lower() not in {"1", "true", "yes"}:
+        return
+    for row in rows:
+        sample = _latest_demo_sample(row["meter_id"])
+        if not sample:
+            continue
+        usage_l = float(sample["volume_l"])
+        bill, _ = billing.compute_bill(usage_l / 1000.0 * 6.0)
+        row.update({
+            "flow_lpm": float(sample["flow_lpm"]),
+            "volume_l": usage_l,
+            "seq": int(sample["seq"]),
+            "bill_inr": round(float(bill), 2),
+            "source": "Synthetic live demo feed · not utility telemetry",
+            "sample_timestamp": sample["timestamp"],
+        })
+        details[row["meter_id"]] = {
+            "flow": row["flow_lpm"], "volume": row["volume_l"],
+            "seq": row["seq"], "security": "Demo simulation",
+            "bill": row["bill_inr"],
+        }
+
+
+def _customer_meter_payload(payload: dict, user: dict, scenario: str) -> dict:
+    """Return a strict single-meter projection; no cross-customer meter or network aggregates."""
+    assigned = str(user.get("meter") or "")
+    if not assigned:
+        raise HTTPException(status_code=403, detail="This customer account has no assigned meter.")
+    all_rows = payload.get("all_meters", [])
+    own = next((dict(row) for row in all_rows if str(row.get("meter_id")) == assigned), None)
+    if assigned == "LIVE-01":
+        valid, _ = _live_frames()
+        latest = valid.iloc[-1] if not valid.empty else None
+        if latest is not None:
+            usage_l = float(latest.total_l)
+            flow = float(latest.flow_lpm)
+            stamp = str(latest.received)
+            sequence = int(latest.seq)
+        else:
+            usage_l, flow, stamp, sequence = 0.0, 0.0, "", 0
+        bill, _ = billing.compute_bill(usage_l / 1000.0)
+        own = {
+            "meter_id": "LIVE-01", "zone": "Live gateway", "ward": "Live gateway",
+            "street": "Assigned connection", "flow_lpm": round(flow, 3),
+            "volume_l": round(usage_l, 3), "seq": sequence,
+            "security": "Verified" if latest is not None else "Waiting for device",
+            "status": "Verified", "status_level": "green", "bill_inr": round(bill, 2),
+            "expected_lph": None, "pressure_bar": None,
+            "lat": LIVE_GATEWAY_POSITION[0], "lng": LIVE_GATEWAY_POSITION[1],
+            "pos": LIVE_GATEWAY_POSITION, "name": "LIVE-01 · your gateway",
+            "state": "healthy" if latest is not None else "offline", "blocked": 0,
+            "source": "Authenticated ESP32 gateway", "sample_timestamp": stamp,
+        }
+        map_zones = []
+    else:
+        if own is None:
+            raise HTTPException(status_code=404, detail="The assigned meter is not available.")
+        zone_number = int(str(own["zone"]).split()[-1])
+        map_zones = [z for z in payload.get("zones", []) if z.get("name") == own["zone"]]
+        if map_zones:
+            z = dict(map_zones[0])
+            z["meters"] = [m for m in z.get("meters", []) if m.get("name") == assigned]
+            # Never expose a customer's zone-wide counts or unaccounted-water gap.
+            z["line2"] = "Your assigned meter"
+            z["popup"] = f"<b>{assigned}</b><br>Assigned customer meter"
+            map_zones = [z]
+    own_usage = float(own.get("volume_l", 0.0))
+    own_alerts = [
+        dict(alert) for alert in payload.get("alerts", [])
+        if assigned in [str(x) for x in alert.get("meter_ids", [])]
+    ]
+    result = dict(payload)
+    result.update({
+        "meters": [own],
+        "all_meters": [own],
+        "zones": map_zones,
+        "alerts": own_alerts,
+        "live_marker": own if assigned == "LIVE-01" else None,
+        "filters": {
+            "zones": [own.get("zone", "Live gateway")],
+            "wards": [own.get("ward", "Live gateway")],
+            "streets": [own.get("street", "Assigned connection")],
+            "statuses": ["all", "green", "amber", "red"],
+            "scenarios": [scenario],
+        },
+        "stats": {
+            "network_meters": 1, "visible_meters": 1,
+            "anomaly_meters": 1 if own.get("status_level") in ("amber", "red") else 0,
+            "zones": 1, "rejected": 0, "accepted": 0,
+            "network_usage_l": round(own_usage, 2), "nrw_pct": 0.0,
+        },
+        "nrw": {"supplied_l": round(own_usage, 2), "metered_l": round(own_usage, 2), "gap_l": 0.0, "gap_pct": 0.0},
+        "live": {
+            "online": bool(own.get("sample_timestamp")),
+            "latest": {
+                "meter_id": assigned, "flow_lpm": own.get("flow_lpm", 0),
+                "total_l": own.get("volume_l", 0), "seq": own.get("seq", 0),
+                "security": own.get("security", "Demo simulation"),
+            },
+            "accepted": 0, "rejected": 0, "mode": "Customer meter view",
+        },
+        "disclaimer": "Customer view contains only the meter assigned to this account. Synthetic demo values are illustrative, not official utility telemetry or billing.",
+        "model": {"scenario": scenario, "timestamp": own.get("sample_timestamp", payload.get("generated_at")), "source": own.get("source", "Assigned meter")},
+    })
+    return result
+
+
+
 def _dashboard_payload(
     zone: str = "all", ward: str = "all", street: str = "all",
     meter_id: str = "", status: str = "all", scenario: str = "Normal",
@@ -219,6 +404,7 @@ def _dashboard_payload(
     rows, data, detected, details, t = _meter_rows(scenario)
     valid, rejected = _live_frames()
     live = _live_status(valid, rejected)
+    _overlay_demo_samples(rows, details)
 
     filtered = rows
     if zone != "all":
@@ -275,7 +461,9 @@ def _dashboard_payload(
             "network_meters": N_METERS, "visible_meters": len(filtered),
             "anomaly_meters": anomaly_count, "zones": N_ZONES,
             "rejected": active_rejections + len(data["rejected"]), "accepted": len(valid),
-            "network_usage_l": round(float(data["reported"].sum()), 1),
+            "network_usage_l": round(sum(float(row["volume_l"]) for row in rows), 1)
+                if os.getenv("JALSATYA_SIMULATE", "0").lower() in {"1", "true", "yes"}
+                else round(float(data["reported"].sum()), 1),
             "nrw_pct": round(nrw["gap_pct"] * 100, 1),
         },
         "meters": filtered,
@@ -291,13 +479,16 @@ def _dashboard_payload(
 
 @app.on_event("startup")
 def start_simulator_if_requested() -> None:
-    global SIMULATION_THREAD
     use_simulation = os.getenv("JALSATYA_SIMULATE", "0").lower() in {"1", "true", "yes"}
     gateway.write_status(mode="Simulated" if use_simulation else "HTTP Live", port=int(os.getenv("PORT", "8000")), last_packet=None)
     if use_simulation:
         SIMULATION_STOP.clear()
-        SIMULATION_THREAD = threading.Thread(target=simulated_device, args=(SIMULATION_STOP,), daemon=True)
-        SIMULATION_THREAD.start()
+        _seed_demo_samples()
+        network_thread = threading.Thread(target=_synthetic_network_simulator, args=(SIMULATION_STOP,), daemon=True, name="jalsatya-network-simulator")
+        live_thread = threading.Thread(target=simulated_device, args=(SIMULATION_STOP,), daemon=True, name="jalsatya-live-gateway-simulator")
+        SIMULATION_THREADS[:] = [network_thread, live_thread]
+        for worker in SIMULATION_THREADS:
+            worker.start()
 
 
 @app.on_event("shutdown")
@@ -353,7 +544,17 @@ def dashboard(
     user: dict = Depends(get_user),
 ):
     try:
-        return _dashboard_payload(zone, ward, street, meter_id, status, scenario)
+        if user.get("role") == "customer":
+            assigned = str(user.get("meter") or "")
+            if meter_id and meter_id != assigned:
+                raise HTTPException(status_code=403, detail="Customers may view only their assigned meter.")
+            # Ignore network-wide filters for a customer and return only their assigned meter.
+            payload = _dashboard_payload(scenario=scenario)
+            return _customer_meter_payload(payload, user, scenario)
+        payload = _dashboard_payload(zone, ward, street, meter_id, status, scenario)
+        return payload
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Dashboard data error: {exc}")
 
@@ -361,6 +562,17 @@ def dashboard(
 @app.get("/api/history")
 def history(meter_id: str = "M-001", points: int = 48, scenario: str = "Normal", user: dict = Depends(get_user)):
     points = max(8, min(points, 200))
+    if user.get("role") == "customer" and meter_id != str(user.get("meter") or ""):
+        raise HTTPException(status_code=403, detail="Customers may view only their assigned meter history.")
+    if meter_id != "LIVE-01" and os.getenv("JALSATYA_SIMULATE", "0").lower() in {"1", "true", "yes"}:
+        samples = _demo_history(meter_id, points)
+        if samples:
+            return {
+                "labels": [pd.to_datetime(x["timestamp"]).strftime("%H:%M:%S") for x in samples],
+                "flow": [float(x["flow_lpm"]) for x in samples],
+                "volume": [float(x["volume_l"]) for x in samples],
+                "source": "Synthetic live demo feed · refreshes every 3 seconds",
+            }
     if meter_id == "LIVE-01":
         valid, _ = _live_frames()
         if valid.empty:
@@ -421,6 +633,8 @@ def security(scenario: str = "Normal", user: dict = Depends(require_admin)):
 
 @app.get("/api/anomaly/{meter_id}")
 def anomaly(meter_id: str, scenario: str = "Normal", user: dict = Depends(get_user)):
+    if user.get("role") == "customer" and meter_id != str(user.get("meter") or ""):
+        raise HTTPException(status_code=403, detail="Customers may inspect only their assigned meter.")
     if meter_id == "LIVE-01":
         valid, rejected = _live_frames()
         latest = valid.iloc[-1] if not valid.empty else None
@@ -440,11 +654,14 @@ def anomaly(meter_id: str, scenario: str = "Normal", user: dict = Depends(get_us
         raise HTTPException(status_code=404, detail="Unknown meter ID")
     data, detected = model_for(scenario)
     rules, score, physics = anomaly_breakdown(data, detected, T - 1, index)
+    sample = _latest_demo_sample(meter_id) if os.getenv("JALSATYA_SIMULATE", "0").lower() in {"1", "true", "yes"} else None
     return {
         "meter_id": meter_id,
         "rules": [{"type": a["type"], "severity": a["severity"], "reason": a["reason"]} for a in rules],
         "ml_score": round(float(score), 4), "physics": physics,
         "security": "Verified (synthetic model)",
+        "latest_demo_reading": sample,
+        "reading_source": "Synthetic demo meter simulator" if sample else "Synthetic replay telemetry",
     }
 
 
@@ -460,6 +677,37 @@ def billing_data(scenario: str = "Normal", user: dict = Depends(get_user)):
     metered = float(data["reported"][-STEPS_PER_DAY:].sum())
     nrw = billing.compute_nrw(supplied, metered)
     bill, slabs = billing.compute_bill(live_kl)
+    if user.get("role") == "customer":
+        assigned = str(user.get("meter") or "")
+        if assigned == "LIVE-01":
+            valid, _ = _live_frames()
+            usage_l = float(valid.total_l.iloc[-1]) if not valid.empty else 0.0
+            own_bill, own_slabs = billing.compute_bill(usage_l / 1000.0)
+            rows = [{
+                "Meter": "LIVE-01", "Zone": "Live gateway",
+                "30-day usage (kL)": round(usage_l / 1000.0, 3),
+                "Bill (Rs)": f"{own_bill:.2f}", "Provisional (Rs)": "—",
+                "Status": "Current customer meter",
+            }]
+            bill, slabs, live_kl = own_bill, own_slabs, usage_l / 1000.0
+            held = []
+            nrw = {"supplied_l": usage_l, "metered_l": usage_l, "gap_l": 0.0, "gap_pct": 0.0}
+        else:
+            rows = [dict(row) for row in rows if str(row.get("Meter", "")) == assigned]
+            if not rows:
+                raise HTTPException(status_code=404, detail="No billing record exists for the assigned meter.")
+            held = {meter_number for meter_number in held if meter_name(meter_number) == assigned}
+            if os.getenv("JALSATYA_SIMULATE", "0").lower() in {"1", "true", "yes"}:
+                sample = _latest_demo_sample(assigned)
+                if sample:
+                    rows[0]["30-day usage (kL)"] = round(float(sample["volume_l"]) / 1000.0 * 6.0, 3)
+            own_usage = float(rows[0].get("30-day usage (kL)", 0.0) or 0.0)
+            bill, own_slabs = billing.compute_bill(own_usage)
+            rows[0]["Bill (Rs)"] = f"{bill:.2f}" if not rows[0].get("Provisional (Rs)") else "On hold"
+            if rows[0].get("Provisional (Rs)"):
+                rows[0]["Provisional (Rs)"] = f"{billing.compute_bill(own_usage)[0]:.2f}"
+            slabs, live_kl = own_slabs, own_usage
+            nrw = {"supplied_l": own_usage * 1000, "metered_l": own_usage * 1000, "gap_l": 0.0, "gap_pct": 0.0}
     return {
         "slabs": [{"label": x["Slab"], "usage_kl": x["Usage (kL)"], "rate": x["Rate (Rs/kL)"], "amount": x["Amount (Rs)"]} for x in slabs],
         "fixed_charge": billing.FIXED, "live_usage_kl": round(live_kl, 3),
@@ -470,7 +718,7 @@ def billing_data(scenario: str = "Normal", user: dict = Depends(get_user)):
 
 
 @app.get("/api/intelligence/benchmark")
-def intelligence_benchmark(user: dict = Depends(get_user)):
+def intelligence_benchmark(user: dict = Depends(require_admin)):
     catalog = intelligence_model_catalog()
     if not catalog.get("ready"):
         raise HTTPException(status_code=503, detail=catalog.get("message", "LeakDB benchmark models are not available."))
@@ -478,7 +726,7 @@ def intelligence_benchmark(user: dict = Depends(get_user)):
 
 
 @app.post("/api/intelligence/predict")
-def intelligence_prediction(body: LeakPredictionRequest, user: dict = Depends(get_user)):
+def intelligence_prediction(body: LeakPredictionRequest, user: dict = Depends(require_admin)):
     try:
         return intelligence_predict(body.model_dump())
     except FileNotFoundError as exc:
@@ -488,19 +736,19 @@ def intelligence_prediction(body: LeakPredictionRequest, user: dict = Depends(ge
 
 
 @app.get("/api/intelligence/live-flow")
-def intelligence_live_flow(user: dict = Depends(get_user)):
+def intelligence_live_flow(user: dict = Depends(require_admin)):
     valid, _ = _live_frames()
     return monitor_live_flow(valid)
 
 
 @app.get("/api/intelligence/matrix-profile")
-def intelligence_matrix_profile(window: int = Query(12, ge=4, le=48), user: dict = Depends(get_user)):
+def intelligence_matrix_profile(window: int = Query(12, ge=4, le=48), user: dict = Depends(require_admin)):
     valid, _ = _live_frames()
     return matrix_profile(valid, window=window)
 
 
 @app.get("/api/system")
-def system_status(user: dict = Depends(get_user)):
+def system_status(user: dict = Depends(require_admin)):
     valid, rejected = _live_frames()
     live = _live_status(valid, rejected)
     bridge = live["bridge"]
@@ -565,9 +813,27 @@ def export_session(user: dict = Depends(get_user)):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["record_type", "received", "meter_id", "seq", "flow_lpm", "total_l", "reason"])
-    for row in valid.to_dict("records"):
+    accepted_rows = valid.to_dict("records")
+    rejected_rows = rejected.to_dict("records")
+    if user.get("role") == "customer":
+        assigned = str(user.get("meter") or "")
+        accepted_rows = [row for row in accepted_rows if str(row.get("meter_id")) == assigned]
+        rejected_rows = []
+        if assigned != "LIVE-01" and os.getenv("JALSATYA_SIMULATE", "0").lower() in {"1", "true", "yes"}:
+            accepted_rows = [
+                {
+                    "received": sample.get("timestamp"),
+                    "meter_id": assigned,
+                    "seq": sample.get("seq"),
+                    "flow_lpm": sample.get("flow_lpm"),
+                    "total_l": sample.get("volume_l"),
+                    "reason": "",
+                }
+                for sample in _demo_history(assigned, 100)
+            ]
+    for row in accepted_rows:
         writer.writerow(["accepted", row.get("received"), row.get("meter_id"), row.get("seq"), row.get("flow_lpm"), row.get("total_l"), ""])
-    for row in rejected.to_dict("records"):
+    for row in rejected_rows:
         writer.writerow(["rejected", row.get("received"), "", "", "", "", row.get("reason")])
     return StreamingResponse(iter([out.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=jalsatya_session_logs.csv"})
 

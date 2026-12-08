@@ -3,16 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0d0b12">
-  <title>JalSatya V14 | Water Intelligence</title>
+  <meta name="theme-color" content="#0a0d13">
+  <title>JalSatya V17 | Karnataka Water Intelligence</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="/static/portal.css">
   <link rel="stylesheet" href="/static/theme-v14.css">
+  <link rel="stylesheet" href="/static/theme-v15.css">
+  <link rel="stylesheet" href="/static/theme-v16.css">
+  <link rel="stylesheet" href="/static/theme-v17.css">
 </head>
 <body>
+  <div id="case-intro" class="case-intro" aria-label="Water theft case presentation">
+    <div class="case-topline"><span>JALSATYA / KARNATAKA</span><span id="case-counter">01 / 05</span></div>
+    <div class="case-progress"><span id="case-progress-fill"></span></div>
+    <main class="case-stage" id="case-stage" aria-live="polite"></main>
+    <div class="case-controls">
+      <span class="case-hint">USE ← → TO NAVIGATE</span>
+      <div><button id="case-prev" type="button" class="case-control secondary">BACK</button><button id="case-next" type="button" class="case-control">NEXT CASE <span>→</span></button></div>
+    </div>
+  </div>
+  <div id="karnataka-loading" class="karnataka-loading hidden" aria-live="polite">
+    <div class="loading-emblem"><img src="/assets/karnataka_logo.png" alt="Karnataka state emblem"></div>
+    <div class="loading-wordmark">ಕರ್ನಾಟಕ <span>GOVERNMENT OF KARNATAKA · DEMO PRESENTATION</span></div>
+    <div class="loading-line"><span></span></div>
+    <p>Connecting water intelligence</p>
+  </div>
+
   <div id="login-screen" class="login-screen">
     <div class="login-card">
       <div class="login-brand">
@@ -31,8 +50,8 @@
         <button class="btn btn-primary btn-wide" type="submit">Sign in <span>→</span></button>
         <div id="login-error" class="form-error"></div>
       </form>
-      <div class="demo-credentials"><strong>Prototype credentials</strong><br>Admin: 9999900000 / admin123<br>Customer: 9999911111 / demo123<br>Demo OTP: 123456</div>
-      <div class="login-foot">DEMO / PROTOTYPE · NOT AN OFFICIAL GOVERNMENT SERVICE</div>
+      <div class="demo-credentials"><strong>Prototype accounts</strong><br>Admin: 9999900000 / admin123<br>Customers: 9999911111, 9000000001–9000000008 / demo123<br>Demo OTP: 123456</div>
+      <div id="demo-account-picker" class="demo-account-picker"></div><div class="login-foot">DEMO / PROTOTYPE · NOT AN OFFICIAL GOVERNMENT SERVICE</div>
     </div>
     <div class="login-side"><div class="login-side-content"><div class="eyebrow light">SMART WATER · TRUSTED DATA</div><h2>See the signal.<br><span>Protect the source.</span></h2><p>One connected view of hydraulic behaviour, verified device telemetry and network performance.</p><div class="side-stats"><div><strong>50</strong><span>demo meters</span></div><div><strong>05</strong><span>illustrative zones</span></div><div><strong>24×7</strong><span>gateway monitoring</span></div></div></div>
       <div class="login-network-art" aria-hidden="true">
@@ -122,7 +141,7 @@
         <div class="sidebar-divider"></div>
         <div class="sidebar-label">DEMO STATUS</div>
         <div class="sidebar-status"><span class="status-led" id="sidebar-led"></span><div><strong id="sidebar-device">Gateway idle</strong><small id="sidebar-last-packet">Waiting for first packet</small></div></div>
-        <div class="sidebar-bottom"><div class="mini-emblem">ಕರ್ನಾಟಕ</div><div><strong>JalSatya Portal</strong><small>Build V14 · Reimagined interface</small></div></div>
+        <div class="sidebar-bottom"><div class="mini-emblem">ಕರ್ನಾಟಕ</div><div><strong>JalSatya Portal</strong><small>Build V16 · Water operations</small></div></div>
       </aside>
 
       <main class="main-content">
@@ -175,7 +194,7 @@
         </section>
 
         <section id="view-intelligence" class="view">
-          <div class="intel-intro"><div><div class="eyebrow">HYDRAULIC ANALYTICS · V10 / V11 / V12 / V13</div><h2>Leak intelligence engine</h2><p>Benchmark models on LeakDB and monitor authenticated LIVE-01 flow separately.</p></div><span class="badge badge-blue">RESEARCH / PROTOTYPE</span></div>
+          <div class="intel-intro"><div><div class="eyebrow">HYDRAULIC ANALYTICS · LEAKDB / LIVE FLOW</div><h2>Leak intelligence engine</h2><p>Benchmark models on LeakDB and monitor authenticated LIVE-01 flow separately.</p></div><span class="badge badge-blue">RESEARCH / PROTOTYPE</span></div>
           <div class="intel-grid">
             <article class="panel intel-benchmark">
               <div class="panel-header"><div><div class="panel-title">LeakDB model benchmark</div><div class="panel-subtitle" id="intel-dataset-subtitle">Loading dataset profile…</div></div><span class="badge badge-green">TRAINED MODELS</span></div>
@@ -184,7 +203,7 @@
               <div class="intel-footnote" id="intel-benchmark-warning">Scores are benchmark results, not live field accuracy.</div>
             </article>
             <article class="panel intel-live">
-              <div class="panel-header"><div><div class="panel-title">LIVE-01 flow monitor</div><div class="panel-subtitle">CUSUM + EWMA · authenticated readings only</div></div><span id="intel-live-badge" class="badge badge-neutral">WARMING UP</span></div>
+              <div class="panel-header"><div><div class="panel-title">LIVE-01 flow monitor</div><div class="panel-subtitle">CUSUM · EWMA · Page-Hinkley · Robust Z-Score</div></div><span id="intel-live-badge" class="badge badge-neutral">WARMING UP</span></div>
               <div class="intel-live-score"><span>Latest flow</span><strong id="intel-latest-flow">—</strong><small>L/min</small></div>
               <div class="intel-live-facts"><div><span>Baseline flow</span><strong id="intel-baseline-flow">—</strong></div><div><span>EWMA</span><strong id="intel-ewma-flow">—</strong></div><div><span>Positive CUSUM</span><strong id="intel-cusum-positive">—</strong></div><div><span>Negative CUSUM</span><strong id="intel-cusum-negative">—</strong></div><div><span>Readings</span><strong id="intel-reading-count">0</strong></div><div><span>Monitor state</span><strong id="intel-monitor-state">Waiting</strong></div></div>
               <div id="intel-live-message" class="intel-live-message">Waiting for authenticated meter readings.</div>
@@ -192,13 +211,13 @@
             </article>
           </div>
           <article class="panel intel-matrix"><div class="panel-header"><div><div class="panel-title">Streaming Matrix Profile</div><div class="panel-subtitle">Chronological flow subsequence discord analysis</div></div><span id="intel-matrix-badge" class="badge badge-neutral">COLLECTING</span></div><div id="intel-matrix-message" class="intel-matrix-message">Waiting for enough flow readings to compare subsequences.</div><div class="intel-matrix-score"><div><span>Discord score</span><strong id="intel-discord-score">—</strong></div><div><span>Discord window</span><strong id="intel-discord-index">—</strong></div><div><span>Backend</span><strong id="intel-matrix-backend">—</strong></div></div><div class="intel-matrix-chart"><canvas id="matrix-profile-chart"></canvas></div><div class="intel-footnote">High nearest-neighbour distance indicates an unusual subsequence. This is a time-series anomaly signal, not a leak diagnosis or pipe-location estimate.</div></article>
-          <article class="panel intel-methods"><div class="panel-header"><div><div class="panel-title">Method separation</div><div class="panel-subtitle">Each engine answers a different question</div></div></div><div class="intel-method-list"><div><strong>LeakDB classifiers</strong><span>Six hydraulic percentage-difference features; offline benchmark inference only.</span></div><div><strong>Live flow monitor</strong><span>Single-meter flow stream; detects sustained statistical shifts, not pipe location.</span></div><div><strong>Matrix Profile</strong><span>Finds unusual flow subsequences; STUMPY is optional and a NumPy implementation is included.</span></div><div><strong>Packet security gateway</strong><span>HMAC signature, meter identity and anti-replay checks. ML never overrides a rejected packet.</span></div></div></article>
+          <article class="panel intel-methods"><div class="panel-header"><div><div class="panel-title">Method separation</div><div class="panel-subtitle">Each engine answers a different question</div></div></div><div class="intel-method-list"><div><strong>LeakDB classifiers</strong><span>Six hydraulic percentage-difference features; offline benchmark inference only.</span></div><div><strong>Live flow monitor</strong><span>CUSUM, EWMA, Page-Hinkley and rolling robust Z-score detect sustained shifts on the single-meter stream.</span></div><div><strong>Matrix Profile</strong><span>Finds unusual flow subsequences; STUMPY is optional and a NumPy implementation is included.</span></div><div><strong>LeakDB classifiers</strong><span>Random Forest, XGBoost, Extra Trees, HistGradientBoosting, Isolation Forest, LOF and One-Class SVM.</span></div><div><strong>Packet security gateway</strong><span>HMAC signature, meter identity and anti-replay checks. ML never overrides a rejected packet.</span></div></div></article>
         </section>
 
         <section id="view-security" class="view">
           <div class="security-hero"><div class="security-symbol">⛨</div><div class="security-hero-copy"><div class="eyebrow light">GATEWAY DEFENSE · SIGNATURE + SEQUENCE VALIDATION</div><h2 id="security-hero-title">Device security is active</h2><p id="security-hero-copy">Invalid signatures, replayed sequences and unknown meter identities are rejected before reaching the records.</p></div><div class="security-counter"><span>REJECTED PACKETS</span><strong id="security-rejected">0</strong><small>Since last reset</small></div></div>
           <div id="security-alert" class="global-alert danger hidden"><div class="alert-icon">!</div><div class="alert-copy"><strong>Attack attempt blocked</strong><span id="security-alert-copy">The gateway rejected an invalid packet.</span></div><span class="alert-count">NOT STORED</span></div>
-          <div class="attack-toolbar panel"><div><div class="panel-title">Attack simulation lab</div><div class="panel-subtitle">Trigger a packet through the real gateway validation logic.</div></div><div class="attack-actions"><button class="btn btn-danger" data-attack="tamper">↯ Tamper packet</button><button class="btn btn-warning" data-attack="replay">⟲ Replay packet</button><button class="btn btn-outline" data-attack="forge">◇ Forge meter</button><button id="reset-demo" class="btn btn-dark">Reset demo state</button></div></div>
+          <div class="attack-toolbar panel"><div><div class="panel-title">Attack simulation lab</div><div class="panel-subtitle">Trigger a packet through the real gateway validation logic. Terminal: <code>python attack.py</code> opens an interactive attack menu; use <code>python attack.py tamper</code> for a direct test.</div></div><div class="attack-actions"><button class="btn btn-danger" data-attack="tamper">↯ Tamper packet</button><button class="btn btn-warning" data-attack="replay">⟲ Replay packet</button><button class="btn btn-outline" data-attack="forge">◇ Forge meter</button><button id="reset-demo" class="btn btn-dark">Reset demo state</button></div></div>
           <div class="kpi-grid security-kpis"><article class="kpi-card"><div class="kpi-head"><span>ACCEPTED READINGS</span><span class="kpi-icon green">✓</span></div><div class="kpi-value" id="security-accepted">0</div><div class="kpi-foot">Validated and recorded</div></article><article class="kpi-card"><div class="kpi-head"><span>REJECTED ATTEMPTS</span><span class="kpi-icon red">⛨</span></div><div class="kpi-value" id="security-rejected-kpi">0</div><div class="kpi-foot">No rejected packet reaches records</div></article><article class="kpi-card"><div class="kpi-head"><span>VALIDATION LAYERS</span><span class="kpi-icon blue">⬡</span></div><div class="kpi-value">03</div><div class="kpi-foot">Identity · signature · sequence</div></article><article class="kpi-card"><div class="kpi-head"><span>LIVE GATEWAY</span><span class="kpi-icon green">●</span></div><div class="kpi-value small-value" id="security-gateway">READY</div><div class="kpi-foot">HTTP receiver · port 8000</div></article></div>
           <article class="panel table-panel"><div class="panel-header"><div><div class="panel-title">Rejected packet forensics</div><div class="panel-subtitle">Timestamped evidence · every blocked event</div></div><span class="badge badge-red">SECURITY LOG</span></div><div class="table-scroll"><table><thead><tr><th>TIMESTAMP</th><th>ATTACK TYPE</th><th>METER ID</th><th>SEQUENCE</th><th>REJECTION REASON</th><th>DECISION</th></tr></thead><tbody id="forensics-body"></tbody></table></div></article>
           <div class="content-grid security-lower"><article class="panel"><div class="panel-header"><div><div class="panel-title">Detection layers</div><div class="panel-subtitle">Model-based checks for synthetic network telemetry</div></div></div><div class="detection-list"><div class="detection-row"><div class="detection-icon blue">01</div><div><strong>Rule engine</strong><span>Usage drop, flow continuity and zone reconciliation rules.</span></div><span class="badge badge-blue">ACTIVE</span></div><div class="detection-row"><div class="detection-icon purple">02</div><div><strong>Isolation Forest</strong><span>ML score trained on the verified baseline replay window.</span></div><span class="badge badge-blue">ACTIVE</span></div><div class="detection-row"><div class="detection-icon amber">03</div><div><strong>Physics cross-checks</strong><span>Pressure, zero-flow, night-flow and supply-versus-meter balance.</span></div><span class="badge badge-blue">ACTIVE</span></div></div></article><article class="panel"><div class="panel-header"><div><div class="panel-title">Selected meter breakdown</div><div class="panel-subtitle">Rules + ML + physical plausibility</div></div><select id="anomaly-meter-select" class="compact-select"></select></div><div id="anomaly-breakdown" class="breakdown-body"><div class="empty-small">Select a meter to view its anomaly scoring.</div></div></article></div>
@@ -226,6 +245,7 @@
   <div id="toast-root" class="toast-root"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="/static/portal.js"></script>
-  <script src="/static/ui-v14.js"></script>
+  <script src="/static/ui-v15.js"></script>
+  <script src="/static/intro-v17.js"></script>
 </body>
 </html>

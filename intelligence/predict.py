@@ -6,7 +6,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from intelligence.schema import FEATURES, MODEL_NAMES, validate_features
+from intelligence.schema import FEATURES, MODEL_NAMES, SUPERVISED_MODEL_NAMES, validate_features
 
 ROOT = Path(__file__).resolve().parent
 MODELS = ROOT / "models"
@@ -32,7 +32,7 @@ def predict(payload: dict) -> dict:
     bundle = joblib.load(model_path)
     estimator = bundle["estimator"]
     X = np.asarray(values, dtype=float).reshape(1, -1)
-    if model_name in {"random_forest", "xgboost"}:
+    if model_name in SUPERVISED_MODEL_NAMES:
         score = float(estimator.predict_proba(X)[0, 1])
         threshold = float(bundle["threshold"])
         positive = score >= threshold

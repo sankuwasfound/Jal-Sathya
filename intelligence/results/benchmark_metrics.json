@@ -35,6 +35,52 @@
   },
   "models": [
     {
+      "model": "extra_trees",
+      "samples_evaluated": 10000,
+      "threshold": 0.7958071829673065,
+      "threshold_source": "validation F1 maximum",
+      "accuracy": 0.9973,
+      "balanced_accuracy": 0.9554229817692695,
+      "precision": 0.9538461538461539,
+      "recall": 0.9117647058823529,
+      "f1": 0.9323308270676691,
+      "specificity": 0.9990812576561862,
+      "false_positive_rate": 0.0009187423438138016,
+      "pr_auc": 0.9817617854069394,
+      "roc_auc": 0.9995396280194397,
+      "true_positive": 186,
+      "false_positive": 9,
+      "true_negative": 9787,
+      "false_negative": 18,
+      "fit_seconds": 4.237,
+      "evaluation_seconds": 0.183,
+      "training_samples": 70000,
+      "rank_by_f1_then_pr_auc": 1
+    },
+    {
+      "model": "hist_gradient_boosting",
+      "samples_evaluated": 10000,
+      "threshold": 0.9582052052262452,
+      "threshold_source": "validation F1 maximum",
+      "accuracy": 0.996,
+      "balanced_accuracy": 0.9355599324253998,
+      "precision": 0.9270833333333334,
+      "recall": 0.8725490196078431,
+      "f1": 0.898989898989899,
+      "specificity": 0.9985708452429564,
+      "false_positive_rate": 0.0014291547570436914,
+      "pr_auc": 0.9795479893957578,
+      "roc_auc": 0.9995271179112724,
+      "true_positive": 178,
+      "false_positive": 14,
+      "true_negative": 9782,
+      "false_negative": 26,
+      "fit_seconds": 0.546,
+      "evaluation_seconds": 0.055,
+      "training_samples": 70000,
+      "rank_by_f1_then_pr_auc": 2
+    },
+    {
       "model": "random_forest",
       "samples_evaluated": 10000,
       "threshold": 0.9142686631053786,
@@ -52,10 +98,10 @@
       "false_positive": 12,
       "true_negative": 9784,
       "false_negative": 31,
-      "fit_seconds": 9.957,
-      "evaluation_seconds": 0.068,
+      "fit_seconds": 8.069,
+      "evaluation_seconds": 0.067,
       "training_samples": 70000,
-      "rank_by_f1_then_pr_auc": 1
+      "rank_by_f1_then_pr_auc": 3
     },
     {
       "model": "xgboost",
@@ -75,10 +121,10 @@
       "false_positive": 14,
       "true_negative": 9782,
       "false_negative": 34,
-      "fit_seconds": 0.397,
-      "evaluation_seconds": 0.028,
+      "fit_seconds": 0.238,
+      "evaluation_seconds": 0.011,
       "training_samples": 70000,
-      "rank_by_f1_then_pr_auc": 2
+      "rank_by_f1_then_pr_auc": 4
     },
     {
       "model": "one_class_svm",
@@ -98,10 +144,10 @@
       "false_positive": 0,
       "true_negative": 9796,
       "false_negative": 162,
-      "fit_seconds": 0.005,
-      "evaluation_seconds": 0.032,
+      "fit_seconds": 0.002,
+      "evaluation_seconds": 0.024,
       "training_samples": 800,
-      "rank_by_f1_then_pr_auc": 3
+      "rank_by_f1_then_pr_auc": 5
     },
     {
       "model": "local_outlier_factor",
@@ -121,10 +167,10 @@
       "false_positive": 1,
       "true_negative": 9795,
       "false_negative": 162,
-      "fit_seconds": 0.028,
-      "evaluation_seconds": 0.216,
+      "fit_seconds": 0.014,
+      "evaluation_seconds": 0.162,
       "training_samples": 1200,
-      "rank_by_f1_then_pr_auc": 4
+      "rank_by_f1_then_pr_auc": 6
     },
     {
       "model": "isolation_forest",
@@ -144,10 +190,10 @@
       "false_positive": 83,
       "true_negative": 9713,
       "false_negative": 167,
-      "fit_seconds": 0.265,
-      "evaluation_seconds": 0.147,
+      "fit_seconds": 0.201,
+      "evaluation_seconds": 0.098,
       "training_samples": 12000,
-      "rank_by_f1_then_pr_auc": 5
+      "rank_by_f1_then_pr_auc": 7
     }
   ],
   "block_order_stress_test": {
@@ -281,6 +327,6 @@
         "rank_by_f1_then_pr_auc": 5
       }
     ],
-    "note": "Quick diagnostic using the contiguous label-run blocks. These values are not directly comparable to the stratified test metrics because the split and evaluation sample differ."
+    "note": "Quick diagnostic using contiguous label-run blocks; scores are not directly comparable to stratified test metrics."
   }
 }

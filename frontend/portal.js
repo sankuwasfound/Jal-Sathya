@@ -248,8 +248,19 @@
     $('user-avatar').textContent = (user.name || 'U').slice(0, 1).toUpperCase();
     if (user.role !== 'admin') {
       document.querySelectorAll('[data-admin-only]').forEach((x) => x.classList.add('hidden'));
-      document.querySelector('[data-view="security"]').classList.add('hidden');
-      document.querySelector('[data-view="system"]').classList.add('hidden');
+      ['intelligence', 'security', 'system'].forEach((view) => {
+        const nav = document.querySelector(`[data-view="${view}"]`);
+        if (nav) nav.classList.add('hidden');
+      });
+      const filters = document.getElementById('filterbar');
+      if (filters) filters.classList.add('hidden');
+      state.selectedMeter = user.meter || null;
+      const pageEyebrow = document.getElementById('page-eyebrow');
+      const pageTitle = document.getElementById('page-title');
+      const pageDescription = document.getElementById('page-description');
+      if (pageEyebrow) pageEyebrow.textContent = 'CUSTOMER ACCOUNT';
+      if (pageTitle) pageTitle.textContent = 'Your water meter';
+      if (pageDescription) pageDescription.textContent = 'Your assigned connection, live consumption readings, personal history and individual bill.';
     }
     loadConfig().then(() => refreshAll()).catch((e) => toast(e.message, 'error'));
     if (state.refreshTimer) clearInterval(state.refreshTimer);
@@ -416,7 +427,8 @@
     state.refreshInFlight = true;
     try {
       await loadDashboard(silent);
-      if (state.currentView === 'intelligence') await loadIntelligence();
+      if (state.currentView === 'telemetry' && state.selectedMeter) await loadHistory(state.selectedMeter);
+      if (state.currentView === 'intelligence' && state.user?.role === 'admin') await loadIntelligence();
       if (state.currentView === 'security' && state.user?.role === 'admin') await loadSecurity();
       if (state.currentView === 'billing') await loadBilling();
       if (state.currentView === 'system' && state.user?.role === 'admin') await loadSystem();
@@ -454,7 +466,7 @@
       showMapFallback(mapError.message || 'Map rendering failed.');
     }
     if (!state.selectedMeter || !data.all_meters.some((m) => m.meter_id === state.selectedMeter) && state.selectedMeter !== 'LIVE-01') {
-      const first = data.live.latest ? 'LIVE-01' : (data.meters[0]?.meter_id || 'M-001');
+      const first = state.user?.role === 'customer' ? (state.user.meter || data.meters[0]?.meter_id || '') : (data.live.latest ? 'LIVE-01' : (data.meters[0]?.meter_id || 'M-001'));
       state.selectedMeter = first;
       renderInspectorFromData(first);
       if (first) loadHistory(first);
@@ -576,7 +588,7 @@
     if (!canvas) return;
     state.chartCache[property] = { canvasId, labels: labels || [], values: values || [], label, color, fill };
     if (canvasId === 'flow-chart' || canvasId === 'volume-chart' || canvasId === 'matrix-profile-chart') {
-      drawV14Chart(canvas, labels || [], values || [], label);
+      drawV15Chart(canvas, labels || [], values || [], label);
       return;
     }
     if (window.Chart) {
@@ -597,7 +609,7 @@
   }
 
 
-  function drawV14Chart(canvas, labels, values, label) {
+  function drawV15Chart(canvas, labels, values, label) {
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(280, Math.floor(rect.width || canvas.parentElement.clientWidth || 500));
     const height = Math.max(160, Math.floor(rect.height || 220));
@@ -607,19 +619,23 @@
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const pad = { left: 43, right: 14, top: 18, bottom: 28 };
+
+    const isMatrix = canvas.id === 'matrix-profile-chart';
+    const pad = { left: 45, right: 14, top: 20, bottom: 29 };
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
     const nums = values.map(Number).filter(Number.isFinite);
     const valid = nums.length > 0;
     const max = valid ? Math.max(1, ...nums) * 1.12 : 1;
+    const grid = isMatrix ? '#38323b' : '#e5e5e5';
+    const muted = isMatrix ? '#aaa2ae' : '#7e8590';
 
-    ctx.font = '9px DM Sans, sans-serif';
-    ctx.fillStyle = '#a49aa8';
+    ctx.font = '10px DM Sans, sans-serif';
+    ctx.fillStyle = muted;
     ctx.textAlign = 'right';
     for (let i = 0; i <= 4; i++) {
       const y = pad.top + plotH * i / 4;
-      ctx.strokeStyle = canvas.id === 'matrix-profile-chart' ? 'rgba(255,255,255,.10)' : 'rgba(30,20,35,.09)';
+      ctx.strokeStyle = grid;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(pad.left, y);
@@ -627,141 +643,82 @@
       ctx.stroke();
       if (valid) {
         const value = max * (1 - i / 4);
-        ctx.fillStyle = canvas.id === 'matrix-profile-chart' ? 'rgba(255,255,255,.42)' : '#a49aa8';
         ctx.fillText(value >= 100 ? Math.round(value).toString() : value.toFixed(1), pad.left - 8, y + 3);
       }
     }
+
     if (!valid) {
       ctx.textAlign = 'center';
-      ctx.fillStyle = canvas.id === 'matrix-profile-chart' ? 'rgba(255,255,255,.52)' : '#9a909d';
-      ctx.font = '11px DM Sans, sans-serif';
+      ctx.fillStyle = muted;
+      ctx.font = '12px DM Sans, sans-serif';
       ctx.fillText('Waiting for enough readings', width / 2, height / 2);
       return;
     }
 
     const count = nums.length;
+    const baseY = pad.top + plotH;
     const points = nums.map((v, i) => ({
       x: pad.left + (count < 2 ? plotW / 2 : plotW * i / (count - 1)),
-      y: pad.top + plotH - (v / max) * plotH,
+      y: baseY - (v / max) * plotH,
       v
     }));
 
     if (canvas.id === 'flow-chart') {
-      // Vertical signal bars: a distinct pulse/rhythm view rather than another line plot.
       const slot = plotW / count;
-      const barW = Math.max(2, slot * .62);
-      const baseY = pad.top + plotH;
-      points.forEach((p, i) => {
-        const h = Math.max(2, baseY - p.y);
-        const x = p.x - barW / 2;
-        const gradient = ctx.createLinearGradient(0, p.y, 0, baseY);
-        const isRecent = i >= count - 6;
-        gradient.addColorStop(0, isRecent ? '#ef4259' : '#f24b9b');
-        gradient.addColorStop(1, isRecent ? 'rgba(239,66,79,.13)' : 'rgba(242,75,155,.10)');
-        ctx.fillStyle = gradient;
-        const r = Math.min(barW / 2, 5);
-        ctx.beginPath();
-        ctx.moveTo(x + r, p.y);
-        ctx.arcTo(x + barW, p.y, x + barW, p.y + r, r);
-        ctx.lineTo(x + barW, baseY);
-        ctx.lineTo(x, baseY);
-        ctx.lineTo(x, p.y + r);
-        ctx.arcTo(x, p.y, x + r, p.y, r);
-        ctx.closePath();
-        ctx.fill();
-        if (isRecent) {
-          ctx.fillStyle = '#ef4259';
-          ctx.beginPath();
-          ctx.arc(p.x, p.y - 4, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      const barW = Math.max(2, slot * 0.58);
+      points.forEach((point, i) => {
+        const recent = i >= count - 5;
+        ctx.fillStyle = recent ? '#e94b43' : '#ef9b9a';
+        const x = point.x - barW / 2;
+        const top = Math.min(point.y, baseY - 2);
+        ctx.fillRect(x, top, barW, Math.max(2, baseY - top));
       });
-      ctx.strokeStyle = '#d9cdd9';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#cfcfd2';
       ctx.beginPath();
-      ctx.moveTo(pad.left, baseY + .5);
-      ctx.lineTo(width - pad.right, baseY + .5);
+      ctx.moveTo(pad.left, baseY + 0.5);
+      ctx.lineTo(width - pad.right, baseY + 0.5);
       ctx.stroke();
     } else if (canvas.id === 'volume-chart') {
-      // Smooth cumulative area with a purple-to-pink bloom.
-      const gradient = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
-      gradient.addColorStop(0, 'rgba(129,84,223,.32)');
-      gradient.addColorStop(.65, 'rgba(242,75,155,.13)');
-      gradient.addColorStop(1, 'rgba(129,84,223,0)');
       ctx.beginPath();
-      points.forEach((p, i) => {
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else {
-          const prev = points[i - 1];
-          const mid = (prev.x + p.x) / 2;
-          ctx.bezierCurveTo(mid, prev.y, mid, p.y, p.x, p.y);
-        }
-      });
-      ctx.lineTo(points[points.length - 1].x, pad.top + plotH);
-      ctx.lineTo(points[0].x, pad.top + plotH);
+      points.forEach((point, i) => i ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+      ctx.lineTo(points[points.length - 1].x, baseY);
+      ctx.lineTo(points[0].x, baseY);
       ctx.closePath();
-      ctx.fillStyle = gradient;
+      ctx.fillStyle = '#f4eafa';
       ctx.fill();
       ctx.beginPath();
-      points.forEach((p, i) => {
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else {
-          const prev = points[i - 1];
-          const mid = (prev.x + p.x) / 2;
-          ctx.bezierCurveTo(mid, prev.y, mid, p.y, p.x, p.y);
-        }
-      });
-      ctx.strokeStyle = '#8052d8';
-      ctx.lineWidth = 3;
-      ctx.lineCap = 'round';
+      points.forEach((point, i) => i ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+      ctx.strokeStyle = '#7652a6';
+      ctx.lineWidth = 2.5;
       ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       ctx.stroke();
       const last = points[points.length - 1];
-      ctx.fillStyle = '#f24b9b';
+      ctx.fillStyle = '#e94b43';
       ctx.beginPath();
-      ctx.arc(last.x, last.y, 5, 0, Math.PI * 2);
+      ctx.arc(last.x, last.y, 4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
     } else {
-      // Matrix Profile: a discord field rendered as high-contrast vertical spikes.
       const slot = plotW / count;
-      const barW = Math.max(2, slot * .68);
+      const barW = Math.max(2, slot * 0.62);
       const sorted = [...nums].sort((a, b) => a - b);
-      const q = sorted[Math.floor((sorted.length - 1) * .92)] || max;
-      points.forEach((p, i) => {
-        const h = Math.max(2, pad.top + plotH - p.y);
-        const unusual = p.v >= q;
-        const x = p.x - barW / 2;
-        const g = ctx.createLinearGradient(0, p.y, 0, pad.top + plotH);
-        g.addColorStop(0, unusual ? '#ff5d96' : '#9d7aee');
-        g.addColorStop(1, unusual ? 'rgba(239,66,79,.08)' : 'rgba(129,84,223,.10)');
-        ctx.fillStyle = g;
-        ctx.fillRect(x, p.y, barW, h);
-        if (unusual) {
-          ctx.fillStyle = '#ff82b7';
-          ctx.beginPath();
-          ctx.arc(p.x, p.y - 3, 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      const cutoff = sorted[Math.floor((sorted.length - 1) * 0.92)] || max;
+      points.forEach((point) => {
+        const unusual = point.v >= cutoff;
+        ctx.fillStyle = unusual ? '#e94b43' : '#9a7bb7';
+        ctx.fillRect(point.x - barW / 2, point.y, barW, Math.max(2, baseY - point.y));
       });
     }
 
     ctx.textAlign = 'center';
-    ctx.font = '8px DM Sans, sans-serif';
-    ctx.fillStyle = canvas.id === 'matrix-profile-chart' ? 'rgba(255,255,255,.42)' : '#a49aa8';
+    ctx.font = '9px DM Sans, sans-serif';
+    ctx.fillStyle = muted;
     const ticks = Math.min(5, labels.length);
     for (let i = 0; i < ticks; i++) {
       const index = Math.round((labels.length - 1) * (ticks === 1 ? 0 : i / (ticks - 1)));
       const x = pad.left + (labels.length < 2 ? plotW / 2 : plotW * index / (labels.length - 1));
       ctx.fillText(String(labels[index] || '').slice(-8), x, height - 7);
     }
-    ctx.textAlign = 'left';
-    ctx.font = '800 8px DM Sans, sans-serif';
-    ctx.fillStyle = canvas.id === 'matrix-profile-chart' ? 'rgba(255,255,255,.55)' : '#9c929f';
-    const tag = canvas.id === 'flow-chart' ? 'FLOW PULSE / 48 SAMPLES' : canvas.id === 'volume-chart' ? 'CUMULATIVE VOLUME' : 'SUBSEQUENCE DISTANCE';
-    ctx.fillText(tag, pad.left, 10);
   }
 
   function drawCanvasChart(canvas, labels, values, label, color, fill) {
@@ -845,7 +802,10 @@
     $('intel-cusum-negative').textContent = live.cusum_negative == null ? '—' : fmt(live.cusum_negative, 3);
     $('intel-reading-count').textContent = `${live.sample_count || 0} (${live.active_sample_count || 0} active)`;
     $('intel-monitor-state').textContent = String(live.state || 'waiting').replaceAll('_', ' ');
-    $('intel-live-message').textContent = live.message || 'Waiting for authenticated meter readings.';
+    const extraDetectors = live.ready
+      ? ` Page-Hinkley: ${live.page_hinkley_triggered ? 'shift flagged' : 'stable'} · Robust Z: ${fmt(live.robust_z_score, 2)}${live.robust_z_triggered ? ' (outlier)' : ''}.`
+      : '';
+    $('intel-live-message').textContent = (live.message || 'Waiting for authenticated meter readings.') + extraDetectors;
 
     const matrixBadge = $('intel-matrix-badge');
     matrixBadge.textContent = matrix.state === 'discord_candidate' ? 'DISCORD CANDIDATE' : matrix.ready ? 'PROFILE READY' : 'COLLECTING';
@@ -912,6 +872,10 @@
     const data = await api(`/api/billing?scenario=${encodeURIComponent(scenario)}`);
     $('tariff-slabs').innerHTML = data.slabs.map((s) => `<div class="tariff-slab"><span>${escapeHtml(s.label)}</span><strong>₹${fmt(s.rate, 2)}<small>/kL</small></strong><small>${fmt(s.usage_kl, 3)} kL · ${rupees(s.amount)}</small></div>`).join('');
     $('fixed-charge').textContent = rupees(data.fixed_charge);
+    const billingEyebrow = document.querySelector('.billing-estimate .eyebrow');
+    if (billingEyebrow && state.user?.role === 'customer') billingEyebrow.textContent = `${state.user.meter} · YOUR ACCOUNT`;
+    const nrwPanel = document.querySelector('.nrw-kpis');
+    if (nrwPanel) nrwPanel.classList.toggle('hidden', state.user?.role === 'customer');
     $('live-bill').textContent = rupees(data.live_bill_inr);
     $('live-usage').textContent = `${fmt(data.live_usage_kl, 3)} kL`;
     $('nrw-supplied').textContent = `${fmt(data.nrw.supplied_l, 0)} L`;
@@ -953,6 +917,10 @@
 
   function switchView(view) {
     if (!viewMeta[view]) return;
+    if (state.user?.role === 'customer' && !['telemetry', 'billing'].includes(view)) {
+      toast('Customer accounts can access only their assigned meter and billing details.', 'error');
+      return;
+    }
     state.currentView = view;
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.view === view));
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));

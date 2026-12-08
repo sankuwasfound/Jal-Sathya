@@ -40,6 +40,13 @@ def monitor_live_flow(frame: pd.DataFrame, baseline_samples: int = 30, alpha: fl
     ewma = baseline
     events = []
     latest_metrics = None
+    page_hinkley_up = 0.0
+    page_hinkley_down = 0.0
+    page_hinkley_delta = 0.05 * sigma
+    page_hinkley_threshold = 5.0 * sigma
+    latest_robust_z = 0.0
+    page_hinkley_triggered = False
+    robust_z_triggered = False
 
     for index, value in enumerate(active[required:], start=required):
         delta = float(value - baseline)
@@ -48,19 +55,49 @@ def monitor_live_flow(frame: pd.DataFrame, baseline_samples: int = 30, alpha: fl
         ewma = alpha * float(value) + (1.0 - alpha) * ewma
         high = positive_cusum > h or negative_cusum > h
         smooth = abs(ewma - baseline) > ewma_limit
-        if high or smooth:
+
+        deviation = float(value - baseline)
+        page_hinkley_up = max(0.0, page_hinkley_up + deviation - page_hinkley_delta)
+        page_hinkley_down = max(0.0, page_hinkley_down - deviation - page_hinkley_delta)
+        ph_trigger = page_hinkley_up > page_hinkley_threshold or page_hinkley_down > page_hinkley_threshold
+        page_hinkley_triggered = ph_trigger
+
+        prior = active[max(required, index - 20):index]
+        if len(prior) >= 8:
+            prior_median = float(np.median(prior))
+            prior_mad = float(np.median(np.abs(prior - prior_median)))
+            prior_scale = max(1.4826 * prior_mad, abs(prior_median) * 0.04, 0.05)
+            latest_robust_z = float((value - prior_median) / prior_scale)
+        else:
+            latest_robust_z = 0.0
+        rz_trigger = abs(latest_robust_z) >= 3.5
+        robust_z_triggered = rz_trigger
+
+        triggers = []
+        if high:
+            triggers.append("CUSUM")
+        if smooth:
+            triggers.append("EWMA")
+        if ph_trigger:
+            triggers.append("Page-Hinkley")
+        if rz_trigger:
+            triggers.append("Robust Z-Score")
+        if triggers:
             events.append({
                 "active_reading_index": int(index),
                 "flow_lpm": round(float(value), 3),
                 "ewma_lpm": round(float(ewma), 3),
                 "positive_cusum": round(float(positive_cusum), 3),
                 "negative_cusum": round(float(negative_cusum), 3),
-                "trigger": "CUSUM" if high else "EWMA",
+                "trigger": " + ".join(triggers),
             })
         latest_metrics = {
             "positive_cusum": float(positive_cusum),
             "negative_cusum": float(negative_cusum),
             "ewma": float(ewma),
+            "page_hinkley_up": float(page_hinkley_up),
+            "page_hinkley_down": float(page_hinkley_down),
+            "robust_z_score": float(latest_robust_z),
         }
 
     latest = float(values[-1])
@@ -68,7 +105,7 @@ def monitor_live_flow(frame: pd.DataFrame, baseline_samples: int = 30, alpha: fl
     state = "flow_deviation" if anomaly else "monitoring"
     message = (
         "A sustained flow deviation crossed the statistical monitor threshold. This is a flow anomaly candidate, not a confirmed pipe leak."
-        if anomaly else "No current sustained flow deviation is flagged by CUSUM or EWMA."
+        if anomaly else "No current sustained flow deviation is flagged by the four statistical monitors."
     )
     return {
         "state": state,
@@ -86,7 +123,12 @@ def monitor_live_flow(frame: pd.DataFrame, baseline_samples: int = 30, alpha: fl
         "cusum_negative": round(float(latest_metrics["negative_cusum"]), 3) if latest_metrics else None,
         "cusum_threshold": round(h, 3),
         "ewma_deviation_limit": round(ewma_limit, 3),
+        "page_hinkley_up": round(float(latest_metrics["page_hinkley_up"]), 3) if latest_metrics else 0.0,
+        "page_hinkley_down": round(float(latest_metrics["page_hinkley_down"]), 3) if latest_metrics else 0.0,
+        "page_hinkley_triggered": bool(page_hinkley_triggered),
+        "robust_z_score": round(float(latest_metrics["robust_z_score"]), 3) if latest_metrics else 0.0,
+        "robust_z_triggered": bool(robust_z_triggered),
         "recent_events": events[-10:],
-        "method": "Two-sided CUSUM + EWMA on active flow readings; zero-flow periods are not treated as leaks.",
+        "method": "Two-sided CUSUM + EWMA + Page-Hinkley + rolling robust Z-score on active flow readings; zero-flow periods are not treated as leaks.",
         "disclaimer": "The current LIVE-01 payload contains flow and cumulative volume only. This monitor flags statistical flow deviations, not hydraulic leakage. Confirm with pressure, demand, topology and field checks.",
     }

@@ -9,7 +9,8 @@ FEATURES = [
     "Link4_PercentDiff",
 ]
 TARGET = "Leak"
-MODEL_NAMES = ["random_forest", "xgboost", "isolation_forest", "local_outlier_factor", "one_class_svm"]
+MODEL_NAMES = ["random_forest", "xgboost", "extra_trees", "hist_gradient_boosting", "isolation_forest", "local_outlier_factor", "one_class_svm"]
+SUPERVISED_MODEL_NAMES = ["random_forest", "xgboost", "extra_trees", "hist_gradient_boosting"]
 
 
 def validate_features(payload: dict) -> list[float]:

@@ -8,7 +8,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest, RandomForestClassifier
+from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier, IsolationForest, RandomForestClassifier
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -250,6 +250,48 @@ def main():
     results.append(metric_record("one_class_svm", y_test, svm_test, svm_threshold, svm_fit, svm_eval, len(y_test), "validation F1 maximum"))
     results[-1]["training_samples"] = int(len(svm_indices))
     joblib.dump({"estimator": svm, "scaler": svm_scaler, "threshold": svm_threshold, "features": FEATURES}, model_dir / "one_class_svm.joblib", compress=3)
+
+    extra_trees = ExtraTreesClassifier(
+        n_estimators=160 if args.quick else 240,
+        max_depth=18,
+        min_samples_leaf=2,
+        max_features=1.0,
+        class_weight="balanced",
+        n_jobs=4,
+        random_state=42,
+    )
+    start = time.perf_counter()
+    extra_trees.fit(X_super_train, y_super_train)
+    extra_trees_fit = time.perf_counter() - start
+    start = time.perf_counter()
+    extra_trees_val = extra_trees.predict_proba(X_val)[:, 1]
+    extra_trees_test = extra_trees.predict_proba(X_test)[:, 1]
+    extra_trees_eval = time.perf_counter() - start
+    extra_trees_threshold = threshold_for_f1(y_val, extra_trees_val)
+    results.append(metric_record("extra_trees", y_test, extra_trees_test, extra_trees_threshold, extra_trees_fit, extra_trees_eval, len(y_test), "validation F1 maximum"))
+    results[-1]["training_samples"] = int(len(X_super_train))
+    joblib.dump({"estimator": extra_trees, "threshold": extra_trees_threshold, "features": FEATURES}, model_dir / "extra_trees.joblib", compress=3)
+
+    hist_gradient = HistGradientBoostingClassifier(
+        max_iter=150 if args.quick else 220,
+        learning_rate=0.08,
+        max_leaf_nodes=31,
+        l2_regularization=1.0,
+        class_weight="balanced",
+        early_stopping=True,
+        random_state=42,
+    )
+    start = time.perf_counter()
+    hist_gradient.fit(X_super_train, y_super_train)
+    hist_gradient_fit = time.perf_counter() - start
+    start = time.perf_counter()
+    hist_gradient_val = hist_gradient.predict_proba(X_val)[:, 1]
+    hist_gradient_test = hist_gradient.predict_proba(X_test)[:, 1]
+    hist_gradient_eval = time.perf_counter() - start
+    hist_gradient_threshold = threshold_for_f1(y_val, hist_gradient_val)
+    results.append(metric_record("hist_gradient_boosting", y_test, hist_gradient_test, hist_gradient_threshold, hist_gradient_fit, hist_gradient_eval, len(y_test), "validation F1 maximum"))
+    results[-1]["training_samples"] = int(len(X_super_train))
+    joblib.dump({"estimator": hist_gradient, "threshold": hist_gradient_threshold, "features": FEATURES}, model_dir / "hist_gradient_boosting.joblib", compress=3)
 
     results.sort(key=lambda item: (item["f1"], item["pr_auc"]), reverse=True)
     for index, row in enumerate(results, start=1):

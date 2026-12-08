@@ -7,9 +7,21 @@ HERE = Path(__file__).resolve().parent
 AUDIT = HERE / "live" / "audit.csv"
 SALT = b"jalsatya-demo-salt-change-before-production"
 DEMO_OTP = "123456"
+def _password_hash(password: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), SALT, 50000).hex()
+
+
 ACCOUNTS = {
-    "9999900000": {"name": "Utility admin", "role": "admin", "password_hash": hashlib.pbkdf2_hmac("sha256", b"admin123", SALT, 50000).hex()},
-    "9999911111": {"name": "Demo customer", "role": "customer", "meter": "LIVE-01", "password_hash": hashlib.pbkdf2_hmac("sha256", b"demo123", SALT, 50000).hex()},
+    "9999900000": {"name": "Utility admin", "role": "admin", "password_hash": _password_hash("admin123")},
+    "9999911111": {"name": "Demo customer", "role": "customer", "meter": "LIVE-01", "password_hash": _password_hash("demo123")},
+    "9000000001": {"name": "Ananya Rao", "role": "customer", "meter": "M-001", "password_hash": _password_hash("demo123")},
+    "9000000002": {"name": "Rohan Shetty", "role": "customer", "meter": "M-008", "password_hash": _password_hash("demo123")},
+    "9000000003": {"name": "Meera Nair", "role": "customer", "meter": "M-014", "password_hash": _password_hash("demo123")},
+    "9000000004": {"name": "Arjun Kumar", "role": "customer", "meter": "M-019", "password_hash": _password_hash("demo123")},
+    "9000000005": {"name": "Kavya Hegde", "role": "customer", "meter": "M-027", "password_hash": _password_hash("demo123")},
+    "9000000006": {"name": "Vikram Das", "role": "customer", "meter": "M-033", "password_hash": _password_hash("demo123")},
+    "9000000007": {"name": "Sana Fathima", "role": "customer", "meter": "M-041", "password_hash": _password_hash("demo123")},
+    "9000000008": {"name": "Nikhil Gowda", "role": "customer", "meter": "M-048", "password_hash": _password_hash("demo123")},
 }
 
 
